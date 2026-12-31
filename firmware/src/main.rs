@@ -33,6 +33,7 @@ use esp_hal::{
 };
 use static_cell::{ConstStaticCell, StaticCell};
 use xarxa::StaticPool;
+use xarxa_driver::{Driver as _, HardwareAddress};
 
 use crate::{
     console::Console,
@@ -42,8 +43,8 @@ use crate::{
 };
 
 /// The bridge needs a buffer for each frame that can be somewhere: the two queues of the network
-/// card, the frame that each of its two loops works on, and the next frame of the radio.
-type Pool = StaticPool<FRAME_LEN, { 2 * QUEUE_LEN + 2 + 1 }>;
+/// card, the frame that each of its two loops works on, and the frames of the radio.
+type Pool = StaticPool<FRAME_LEN, { 2 * QUEUE_LEN + 2 + wifi::BUFFERS }>;
 
 // The pid.codes test ID. It is only for development.
 const USB_VENDOR_ID: u16 = 0x1209;
@@ -54,7 +55,11 @@ esp_bootloader_esp_idf::esp_app_desc!();
 #[esp_hal::main]
 async fn main(spawner: Spawner) {
     let peripherals = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
-    esp_log::init_uart!(peripherals);
+    cfg_select! {
+        // The USB port of the log is not the port of the adapter.
+        feature = "esp32p4" => esp_log::init_usb!(peripherals),
+        _ => esp_log::init_uart!(peripherals),
+    }
 
     esp_alloc::heap_allocator!(#[ram(reclaimed)] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE);
     esp_alloc::heap_allocator!(size: 64 * 1024);
@@ -62,12 +67,48 @@ async fn main(spawner: Spawner) {
     let timers = TimerGroup::new(peripherals.TIMG0);
     esp_rtos::start(timers.timer0);
 
-    let (radio, wifi_device) = Radio::new(peripherals.WIFI).expect("the radio starts");
+    let radio = cfg_select! {
+        feature = "esp32s3" => Radio::new(peripherals.WIFI),
+        // The wiring of the ESP32-P4-Function-EV-Board.
+        feature = "esp32p4" => {{
+            let pins = wifi::Pins {
+                clock: peripherals.GPIO18.into(),
+                command: peripherals.GPIO19.into(),
+                data: [
+                    peripherals.GPIO14.into(),
+                    peripherals.GPIO15.into(),
+                    peripherals.GPIO16.into(),
+                    peripherals.GPIO17.into(),
+                ],
+            };
+            let bus = cfg_select! {
+                feature = "hosted-spi" => wifi::open_bus(
+                    pins,
+                    peripherals.SPI2,
+                    peripherals.DMA_AXI_CH0,
+                    peripherals.GPIO6.into(),
+                ),
+                feature = "hosted-sdio" => {
+                    wifi::open_bus(pins, peripherals.SDHOST, peripherals.SDMMC_SLOT1)
+                }
+            };
+            Radio::new(spawner, bus, peripherals.GPIO54.into()).await
+        }}
+    };
+    let (radio, wifi_device) = radio.expect("the radio starts");
+    let HardwareAddress::Ethernet(mac_address) = wifi_device.hardware_address() else {
+        panic!("a station has an Ethernet address");
+    };
 
-    let usb = Usb::new_fs(peripherals.USB_FS, peripherals.GPIO20, peripherals.GPIO19);
+    let usb = cfg_select! {
+        feature = "esp32s3" => {
+            Usb::new_fs(peripherals.USB_FS, peripherals.GPIO20, peripherals.GPIO19)
+        }
+        feature = "esp32p4" => Usb::new_hs(peripherals.USB_HS),
+    };
     // An access point only takes frames from the address of the station, so the host must use it.
-    let (usb_device, network_card, console) = usb_functions(usb, wifi_device.mac_address());
-    let (network_card, usb_net_device) = NetworkCard::new(network_card, wifi_device.mac_address());
+    let (usb_device, network_card, console) = usb_functions(usb, mac_address);
+    let (network_card, usb_net_device) = NetworkCard::new(network_card, mac_address);
 
     let storage = open_storage(Flash::new(peripherals.FLASH, Default::default()));
     let manager = Manager::new(radio, storage).await;
@@ -99,7 +140,9 @@ fn usb_functions(
     config.serial_number = Some(serial_number);
     config.max_power = 500;
 
-    static OUT_BUFFER: ConstStaticCell<[u8; 1024]> = ConstStaticCell::new([0; 1024]);
+    // The control endpoint, the network card and the serial port each get a packet, of up to 512
+    // bytes at High Speed.
+    static OUT_BUFFER: ConstStaticCell<[u8; 64 + 2 * 512]> = ConstStaticCell::new([0; _]);
     static CONFIG_DESCRIPTOR: ConstStaticCell<[u8; 256]> = ConstStaticCell::new([0; 256]);
     static BOS_DESCRIPTOR: ConstStaticCell<[u8; 64]> = ConstStaticCell::new([0; 64]);
     static CONTROL_BUFFER: ConstStaticCell<[u8; 64]> = ConstStaticCell::new([0; 64]);

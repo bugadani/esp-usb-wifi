@@ -23,6 +23,13 @@ jobs:
 
   firmware:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        args:
+          - --profile xtensa --features esp32s3 --target xtensa-esp32s3-none-elf
+          - --release --features esp32p4,hosted-sdio --target riscv32imafc-unknown-none-elf
+          - --release --features esp32p4,hosted-spi --target riscv32imafc-unknown-none-elf
     defaults:
       run:
         working-directory: firmware
@@ -31,7 +38,7 @@ jobs:
       - uses: esp-rs/xtensa-toolchain@v1.6
         with:
           default: true
-          buildtargets: esp32s3
+          buildtargets: esp32p4,esp32s3
           ldproxy: false
-      - run: cargo clippy --locked --release --features esp32s3 --target xtensa-esp32s3-none-elf -- -D warnings
-      - run: cargo build --locked --release --features esp32s3 --target xtensa-esp32s3-none-elf
+      - run: cargo clippy --locked ${{ matrix.args }} -- -D warnings
+      - run: cargo build --locked ${{ matrix.args }}

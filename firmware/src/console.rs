@@ -12,6 +12,9 @@ use esp_hal::usb::otg::embassy_usb_device::Driver;
 
 use crate::manager::{COMMANDS, REPLIES};
 
+/// The largest bulk packet, at High Speed.
+const MAX_PACKET_LEN: usize = 512;
+
 const PROMPT: &[u8] = b"> ";
 
 pub struct Console {
@@ -32,7 +35,7 @@ impl Console {
 
     async fn session(&mut self) -> Result<(), CdcAcmError> {
         let mut editor = LineEditor::default();
-        let mut packet = [0; 64];
+        let mut packet = [0; MAX_PACKET_LEN];
         loop {
             let read = self.rx.read_packet(&mut packet);
             let len = match select(read, self.control.control_changed()).await {

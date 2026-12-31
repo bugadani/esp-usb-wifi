@@ -54,16 +54,17 @@ impl Manager {
     pub async fn run(&mut self) -> ! {
         let mut next_round = Instant::now();
         loop {
-            if !self.radio.is_joined() && Instant::now() >= next_round {
+            let mut joined = self.radio.is_joined().await;
+            if !joined && Instant::now() >= next_round {
                 self.join_known().await;
                 next_round = Instant::now() + RETRY_INTERVAL;
+                joined = self.radio.is_joined().await;
             }
 
-            let joined = self.radio.is_joined();
             JOINED.sender().send(joined);
             let change = async {
                 if joined {
-                    self.radio.lost().await;
+                    self.radio.link_event().await;
                 } else {
                     Timer::at(next_round).await;
                 }
@@ -96,7 +97,7 @@ impl Manager {
             Command::Help => HELP.to_string(),
             Command::Scan => self.scan().await,
             Command::Join(network) => self.join(network).await,
-            Command::Status => match self.radio.access_point() {
+            Command::Status => match self.radio.access_point().await {
                 Some(joined) => format!("joined {:?}, {} dBm", joined.ssid, joined.signal_dbm),
                 None => "not joined".to_string(),
             },
@@ -149,6 +150,7 @@ impl Manager {
         if self
             .radio
             .access_point()
+            .await
             .is_some_and(|joined| joined.ssid == ssid)
         {
             self.radio.leave().await;

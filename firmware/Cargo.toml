@@ -11,6 +11,8 @@ embassy-embedded-hal = "0.6"
 embassy-executor = "0.10"
 embassy-futures = "0.1"
 embassy-net-driver-channel = "0.5"
+# Without `esp-hosted-fg`, the driver panics on a long answer.
+embassy-net-esp-hosted = { version = "0.3", optional = true, features = ["esp-hosted-fg", "esp-hosted-mcu", "log"] }
 embassy-sync = "0.9"
 embassy-time = "0.5"
 embassy-usb = "0.7"
@@ -20,8 +22,8 @@ esp-backtrace = { git = "https://github.com/esp-rs/esp-hal", rev = "b221218273b1
 esp-bootloader-esp-idf = { git = "https://github.com/esp-rs/esp-hal", rev = "b221218273b141f0ba91670e2352dfc2ba3850ae", features = ["embedded-storage", "unstable-hal"] }
 esp-hal = { git = "https://github.com/esp-rs/esp-hal", rev = "b221218273b141f0ba91670e2352dfc2ba3850ae", features = ["log-04", "unstable"] }
 esp-log = { git = "https://github.com/esp-rs/esp-hal", rev = "b221218273b141f0ba91670e2352dfc2ba3850ae", features = ["log-04"] }
-esp-radio = { git = "https://github.com/esp-rs/esp-hal", rev = "b221218273b141f0ba91670e2352dfc2ba3850ae", features = ["log-04", "unstable", "wifi"] }
-esp-rtos = { git = "https://github.com/esp-rs/esp-hal", rev = "b221218273b141f0ba91670e2352dfc2ba3850ae", features = ["embassy", "esp-radio", "log-04"] }
+esp-radio = { git = "https://github.com/esp-rs/esp-hal", rev = "b221218273b141f0ba91670e2352dfc2ba3850ae", optional = true, features = ["log-04", "unstable", "wifi"] }
+esp-rtos = { git = "https://github.com/esp-rs/esp-hal", rev = "b221218273b141f0ba91670e2352dfc2ba3850ae", features = ["embassy", "log-04"] }
 heapless = "0.9"
 log = "0.4"
 static_cell = "2.1"
@@ -29,6 +31,16 @@ xarxa = { version = "0.15", default-features = false }
 xarxa-driver = { version = "0.2", features = ["async"] }
 
 [features]
+esp32p4 = [
+    "dep:embassy-net-esp-hosted",
+    "embassy-usb/high-speed",
+    "esp-alloc/esp32p4",
+    "esp-backtrace/esp32p4",
+    "esp-bootloader-esp-idf/esp32p4",
+    "esp-hal/esp32p4",
+    "esp-log/esp32p4",
+    "esp-rtos/esp32p4",
+]
 esp32s3 = [
     "esp-alloc/esp32s3",
     "esp-backtrace/esp32s3",
@@ -36,8 +48,12 @@ esp32s3 = [
     "esp-hal/esp32s3",
     "esp-log/esp32s3",
     "esp-radio/esp32s3",
+    "esp-rtos/esp-radio",
     "esp-rtos/esp32s3",
 ]
+# How the ESP32-P4 talks to its co-processor. The firmware of the co-processor supports only one.
+hosted-sdio = []
+hosted-spi = []
 
 [lints.clippy]
 large_futures = "warn"
