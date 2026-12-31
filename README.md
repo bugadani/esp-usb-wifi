@@ -7,15 +7,11 @@ driver for it.
 The firmware is written in Rust, with [esp-hal](https://github.com/esp-rs/esp-hal) and
 [Embassy](https://github.com/embassy-rs/embassy).
 
-## Status
+## Supported chips
 
-This project is new. The firmware builds, but it has not run on a board yet.
-
-| Chip | USB | Wi-Fi | Status |
-| --- | --- | --- | --- |
-| ESP32-S3 | Full Speed, 12 Mbit/s | built in | in development |
-| ESP32-S31 | High Speed, 480 Mbit/s | built in | planned |
-| ESP32-P4 with ESP32-C6 | High Speed, 480 Mbit/s | ESP32-C6 with ESP-Hosted | planned |
+| Chip | Wi-Fi | USB |
+| --- | --- | --- |
+| ESP32-S3 | built in, 2.4 GHz | Full Speed, 12 Mbit/s |
 
 ## Flash
 
