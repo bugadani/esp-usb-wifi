@@ -38,7 +38,6 @@ use crate::{
     console::Console,
     manager::Manager,
     ncm::{FRAME_LEN, NetworkCard, QUEUE_LEN},
-    storage::Storage,
     wifi::Radio,
 };
 
@@ -126,17 +125,19 @@ fn usb_functions(
         ACM_STATE.init_with(AcmState::new),
         AcmConfig::new(),
     );
-    let (tx, rx) = serial_port.split();
+    let (tx, rx, control) = serial_port.split_with_control();
 
-    (builder.build(), network_card, Console { tx, rx })
+    (builder.build(), network_card, Console { tx, rx, control })
 }
 
-fn open_storage(flash: Result<FlashStorage<'static>, flash::ConfigError>) -> Option<Storage> {
+fn open_storage(
+    flash: Result<FlashStorage<'static>, flash::ConfigError>,
+) -> Option<storage::Storage> {
     static FLASH: StaticCell<FlashStorage<'static>> = StaticCell::new();
     let flash = flash
         .inspect_err(|error| log::error!("can't use the flash: {error:?}"))
         .ok()?;
-    Storage::new(FLASH.init(flash))
+    storage::open(FLASH.init(flash))
         .inspect_err(|error| log::error!("can't open the storage: {error:?}"))
         .ok()
 }

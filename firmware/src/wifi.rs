@@ -2,6 +2,7 @@
 
 use adapter_core::networks::Network;
 use alloc::{format, string::String, vec::Vec};
+use embassy_time::{Duration, with_timeout};
 use esp_hal::peripherals::WIFI;
 use esp_radio::wifi::{
     AuthenticationMethod, AuthenticationMethodConfig, Config, ConnectionError, ControllerConfig,
@@ -9,6 +10,12 @@ use esp_radio::wifi::{
     scan::{AccessPointInfo, ScanConfig},
     sta::StationConfig,
 };
+
+// The driver can lose the event that ends an operation, so each wait has a limit.
+const SCAN_TIMEOUT: Duration = Duration::from_secs(15);
+const JOIN_TIMEOUT: Duration = Duration::from_secs(20);
+const LEAVE_TIMEOUT: Duration = Duration::from_secs(2);
+const LINK_CHECK_INTERVAL: Duration = Duration::from_secs(5);
 
 pub type NetDevice = Interface;
 
@@ -42,18 +49,27 @@ impl Radio {
     }
 
     pub async fn scan(&mut self) -> Result<Vec<AccessPoint>, Reason> {
-        let found = self
-            .0
-            .scan_async(&ScanConfig::default())
+        let config = ScanConfig::default();
+        let result = with_timeout(SCAN_TIMEOUT, self.0.scan_async(&config))
             .await
-            .map_err(|error| format!("{error:?}"))?;
+            .map_err(|_| "timeout")?;
+        let found = result.map_err(|error| format!("{error:?}"))?;
         Ok(found.into_iter().map(AccessPoint::from).collect())
     }
 
     /// Leaves the current network and joins another one.
     pub async fn join(&mut self, network: &Network) -> Result<(), Reason> {
         self.leave().await;
-        self.connect(network).await.map_err(|error| match error {
+        let Ok(result) = with_timeout(JOIN_TIMEOUT, self.connect(network)).await else {
+            // Only the event can be missing.
+            if self.is_joined() {
+                return Ok(());
+            }
+            // The driver still tries to join.
+            self.leave().await;
+            return Err("timeout".into());
+        };
+        result.map_err(|error| match error {
             ConnectionError::Failed(info) => format!("{:?}", info.reason),
             error => format!("{error:?}"),
         })
@@ -74,8 +90,8 @@ impl Radio {
     }
 
     pub async fn leave(&mut self) {
-        // The only error is that there is no network to leave.
-        let _ = self.0.disconnect_async().await;
+        // Both errors mean that there is no network to leave.
+        let _ = with_timeout(LEAVE_TIMEOUT, self.0.disconnect_async()).await;
     }
 
     pub fn is_joined(&self) -> bool {
@@ -92,9 +108,11 @@ impl Radio {
 
     /// Waits until the radio is not joined to a network.
     pub async fn lost(&self) {
-        // The only error is that the radio is not joined.
-        if let Ok(info) = self.0.wait_for_disconnect_async().await {
-            log::info!("lost {:?}: {:?}", info.ssid, info.reason);
+        while self.is_joined() {
+            let event = with_timeout(LINK_CHECK_INTERVAL, self.0.wait_for_disconnect_async()).await;
+            if let Ok(Ok(info)) = event {
+                log::info!("lost {:?}: {:?}", info.ssid, info.reason);
+            }
         }
     }
 }

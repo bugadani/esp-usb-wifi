@@ -24,7 +24,6 @@ esp-radio = { git = "https://github.com/esp-rs/esp-hal", rev = "b221218273b141f0
 esp-rtos = { git = "https://github.com/esp-rs/esp-hal", rev = "b221218273b141f0ba91670e2352dfc2ba3850ae", features = ["embassy", "esp-radio", "log-04"] }
 heapless = "0.9"
 log = "0.4"
-sequential-storage = "8.0"
 static_cell = "2.1"
 xarxa = { version = "0.15", default-features = false }
 xarxa-driver = { version = "0.2", features = ["async"] }

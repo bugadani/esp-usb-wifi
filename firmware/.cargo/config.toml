@@ -10,6 +10,10 @@ rustflags = [
 
 [env]
 ESP_LOG = "info"
+# The driver only keeps events that fit. A lost one makes a scan or a join time out.
+ESP_RADIO_CONFIG_EVENT_CHANNEL_CAPACITY = "8"
+# The host sends Ethernet frames of up to 1514 bytes. The radio retries only frames of this size.
+ESP_RADIO_CONFIG_WIFI_MTU = "1514"
 ESP_RADIO_CONFIG_WIFI_SOFTAP_SUPPORT = "false"
 
 [unstable]

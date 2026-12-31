@@ -28,6 +28,8 @@ pub struct Manager {
     radio: Radio,
     storage: Option<Storage>,
     known: KnownNetworks,
+    /// Whether the storage has the current `known`.
+    saved: bool,
 }
 
 impl Manager {
@@ -40,10 +42,12 @@ impl Manager {
             }),
             None => KnownNetworks::default(),
         };
+        let saved = storage.is_some();
         Self {
             radio,
             storage,
             known,
+            saved,
         }
     }
 
@@ -158,23 +162,22 @@ impl Manager {
 
     /// Returns whether the network is in the storage.
     async fn remember(&mut self, network: Network) -> bool {
-        if self.known.iter().next() == Some(&network) {
-            return true;
+        if self.known.iter().next() != Some(&network) {
+            self.known.remember(network);
+            self.saved = false;
         }
-        self.known.remember(network);
-        self.save().await
+        self.saved || self.save().await
     }
 
     async fn save(&mut self) -> bool {
-        let Some(storage) = &mut self.storage else {
-            return false;
+        let result = match &mut self.storage {
+            Some(storage) => storage.save(&self.known).await,
+            None => return false,
         };
-        match storage.save(&self.known).await {
-            Ok(()) => true,
-            Err(error) => {
-                log::error!("can't save the networks: {error:?}");
-                false
-            }
+        if let Err(error) = &result {
+            log::error!("can't save the networks: {error:?}");
         }
+        self.saved = result.is_ok();
+        self.saved
     }
 }

@@ -8,4 +8,9 @@ publish.workspace = true
 [dependencies]
 xarxa = { version = "0.15", default-features = false, features = ["ipv4", "medium-ethernet"] }
 xarxa-driver = { version = "0.2", features = ["async"] }
+embedded-storage-async = "0.4"
 heapless = "0.9"
+sequential-storage = "8.0"
+
+[dev-dependencies]
+embassy-futures = "0.1"

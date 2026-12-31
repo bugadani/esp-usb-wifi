@@ -6,7 +6,10 @@ version = 4
 name = "adapter-core"
 version = "0.1.0"
 dependencies = [
+ "embassy-futures",
+ "embedded-storage-async",
  "heapless",
+ "sequential-storage",
  "xarxa",
  "xarxa-driver",
 ]
@@ -1103,7 +1106,6 @@ dependencies = [
  "esp-rtos",
  "heapless",
  "log",
- "sequential-storage",
  "static_cell",
  "xarxa",
  "xarxa-driver",

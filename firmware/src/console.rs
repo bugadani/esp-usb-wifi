@@ -5,7 +5,8 @@ use adapter_core::{
     line::{Input, LineEditor},
 };
 use alloc::string::String;
-use embassy_usb::class::cdc_acm::device::{CdcAcmError, Receiver, Sender};
+use embassy_futures::select::{Either, select};
+use embassy_usb::class::cdc_acm::device::{CdcAcmError, ControlChanged, Receiver, Sender};
 use embedded_io_async::Write;
 use esp_hal::usb::otg::embassy_usb_device::Driver;
 
@@ -16,6 +17,7 @@ const PROMPT: &[u8] = b"> ";
 pub struct Console {
     pub tx: Sender<'static, Driver<'static>>,
     pub rx: Receiver<'static, Driver<'static>>,
+    pub control: ControlChanged<'static>,
 }
 
 impl Console {
@@ -32,8 +34,17 @@ impl Console {
         let mut editor = LineEditor::default();
         let mut packet = [0; 64];
         loop {
-            let Ok(len) = self.rx.read_packet(&mut packet).await else {
-                return Err(CdcAcmError::NotConnected);
+            let read = self.rx.read_packet(&mut packet);
+            let len = match select(read, self.control.control_changed()).await {
+                Either::First(Ok(len)) => len,
+                Either::First(Err(_)) => return Err(CdcAcmError::NotConnected),
+                Either::Second(()) => {
+                    // The terminal is closed. The next one must not see its unfinished line.
+                    if !self.control.dtr() {
+                        editor.take();
+                    }
+                    continue;
+                }
             };
             for &byte in &packet[..len] {
                 match editor.push(byte) {
