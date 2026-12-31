@@ -1,0 +1,16 @@
+[alias]
+esp32s3 = "run --release --features esp32s3 --target xtensa-esp32s3-none-elf"
+
+[target.'cfg(target_arch = "xtensa")']
+runner = "espflash flash --monitor"
+rustflags = [
+  "-C", "link-arg=-Wl,-Tlinkall.x",
+  "-C", "link-arg=-nostartfiles",
+]
+
+[env]
+ESP_LOG = "info"
+ESP_RADIO_CONFIG_WIFI_SOFTAP_SUPPORT = "false"
+
+[unstable]
+build-std = ["alloc", "core"]

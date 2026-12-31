@@ -1,0 +1,168 @@
+#![no_std]
+#![no_main]
+
+extern crate alloc;
+
+mod console;
+mod manager;
+mod ncm;
+mod storage;
+mod wifi;
+
+use adapter_core::bridge;
+use core::fmt::Write;
+use embassy_executor::{Spawner, task};
+use embassy_usb::{
+    Builder, UsbDevice,
+    class::{
+        cdc_acm::device::{CdcAcmClass, Config as AcmConfig, State as AcmState},
+        cdc_ncm::device::{CdcNcmClass, Config as NcmConfig, State as NcmState},
+    },
+};
+use esp_backtrace as _;
+use esp_bootloader_esp_idf::partitions::FlashStorage;
+use esp_hal::{
+    clock::CpuClock,
+    flash::{self, Flash},
+    ram,
+    timer::timg::TimerGroup,
+    usb::otg::{
+        Usb,
+        embassy_usb_device::{Config as DriverConfig, Driver},
+    },
+};
+use static_cell::{ConstStaticCell, StaticCell};
+use xarxa::StaticPool;
+
+use crate::{
+    console::Console,
+    manager::Manager,
+    ncm::{FRAME_LEN, NetworkCard, QUEUE_LEN},
+    storage::Storage,
+    wifi::Radio,
+};
+
+/// The bridge needs a buffer for each frame that can be somewhere: the two queues of the network
+/// card, the frame that each of its two loops works on, and the next frame of the radio.
+type Pool = StaticPool<FRAME_LEN, { 2 * QUEUE_LEN + 2 + 1 }>;
+
+// The pid.codes test ID. It is only for development.
+const USB_VENDOR_ID: u16 = 0x1209;
+const USB_PRODUCT_ID: u16 = 0x0001;
+
+esp_bootloader_esp_idf::esp_app_desc!();
+
+#[esp_hal::main]
+async fn main(spawner: Spawner) {
+    let peripherals = esp_hal::init(esp_hal::Config::default().with_cpu_clock(CpuClock::max()));
+    esp_log::init_uart!(peripherals);
+
+    esp_alloc::heap_allocator!(#[ram(reclaimed)] size: esp_bootloader_esp_idf::RECLAIMED_MEMORY_SIZE);
+    esp_alloc::heap_allocator!(size: 64 * 1024);
+
+    let timers = TimerGroup::new(peripherals.TIMG0);
+    esp_rtos::start(timers.timer0);
+
+    let (radio, wifi_device) = Radio::new(peripherals.WIFI).expect("the radio starts");
+
+    let usb = Usb::new_fs(peripherals.USB_FS, peripherals.GPIO20, peripherals.GPIO19);
+    // An access point only takes frames from the address of the station, so the host must use it.
+    let (usb_device, network_card, console) = usb_functions(usb, wifi_device.mac_address());
+    let (network_card, usb_net_device) = NetworkCard::new(network_card, wifi_device.mac_address());
+
+    let storage = open_storage(Flash::new(peripherals.FLASH, Default::default()));
+    let manager = Manager::new(radio, storage).await;
+
+    spawner.spawn(run_usb(usb_device).unwrap());
+    spawner.spawn(run_network_card(network_card).unwrap());
+    spawner.spawn(run_bridge(wifi_device, usb_net_device).unwrap());
+    spawner.spawn(run_console(console).unwrap());
+    spawner.spawn(run_manager(manager).unwrap());
+}
+
+fn usb_functions(
+    usb: Usb<'static>,
+    mac_address: [u8; 6],
+) -> (
+    UsbDevice<'static, Driver<'static>>,
+    CdcNcmClass<'static, Driver<'static>>,
+    Console,
+) {
+    static SERIAL_NUMBER: StaticCell<heapless::String<12>> = StaticCell::new();
+    let serial_number = SERIAL_NUMBER.init_with(heapless::String::new);
+    for byte in mac_address {
+        write!(serial_number, "{byte:02X}").expect("the string holds the address");
+    }
+
+    let mut config = embassy_usb::Config::new(USB_VENDOR_ID, USB_PRODUCT_ID);
+    config.manufacturer = Some("esp-usb-wifi");
+    config.product = Some("ESP USB Wi-Fi adapter");
+    config.serial_number = Some(serial_number);
+    config.max_power = 500;
+
+    static OUT_BUFFER: ConstStaticCell<[u8; 1024]> = ConstStaticCell::new([0; 1024]);
+    static CONFIG_DESCRIPTOR: ConstStaticCell<[u8; 256]> = ConstStaticCell::new([0; 256]);
+    static BOS_DESCRIPTOR: ConstStaticCell<[u8; 64]> = ConstStaticCell::new([0; 64]);
+    static CONTROL_BUFFER: ConstStaticCell<[u8; 64]> = ConstStaticCell::new([0; 64]);
+    let mut builder = Builder::new(
+        Driver::new(usb, OUT_BUFFER.take(), DriverConfig::default()),
+        config,
+        CONFIG_DESCRIPTOR.take(),
+        BOS_DESCRIPTOR.take(),
+        &mut [],
+        CONTROL_BUFFER.take(),
+    );
+
+    static NCM_STATE: StaticCell<NcmState<'static>> = StaticCell::new();
+    let network_card = CdcNcmClass::new(
+        &mut builder,
+        NCM_STATE.init_with(NcmState::new),
+        NcmConfig::new(mac_address),
+    );
+
+    static ACM_STATE: StaticCell<AcmState<'static>> = StaticCell::new();
+    let serial_port = CdcAcmClass::new(
+        &mut builder,
+        ACM_STATE.init_with(AcmState::new),
+        AcmConfig::new(),
+    );
+    let (tx, rx) = serial_port.split();
+
+    (builder.build(), network_card, Console { tx, rx })
+}
+
+fn open_storage(flash: Result<FlashStorage<'static>, flash::ConfigError>) -> Option<Storage> {
+    static FLASH: StaticCell<FlashStorage<'static>> = StaticCell::new();
+    let flash = flash
+        .inspect_err(|error| log::error!("can't use the flash: {error:?}"))
+        .ok()?;
+    Storage::new(FLASH.init(flash))
+        .inspect_err(|error| log::error!("can't open the storage: {error:?}"))
+        .ok()
+}
+
+#[task]
+async fn run_usb(mut device: UsbDevice<'static, Driver<'static>>) {
+    device.run().await
+}
+
+#[task]
+async fn run_network_card(card: NetworkCard) {
+    card.run().await
+}
+
+#[task]
+async fn run_bridge(wifi: wifi::NetDevice, usb: ncm::NetDevice) {
+    static POOL: ConstStaticCell<Pool> = ConstStaticCell::new(Pool::new());
+    bridge::run(wifi, usb, POOL.take()).await
+}
+
+#[task]
+async fn run_console(mut console: Console) {
+    console.run().await
+}
+
+#[task]
+async fn run_manager(mut manager: Manager) {
+    manager.run().await
+}

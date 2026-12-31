@@ -1,0 +1,11 @@
+[package]
+name = "adapter-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+xarxa = { version = "0.15", default-features = false, features = ["ipv4", "medium-ethernet"] }
+xarxa-driver = { version = "0.2", features = ["async"] }
+heapless = "0.9"
