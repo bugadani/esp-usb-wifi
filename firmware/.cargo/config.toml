@@ -4,12 +4,15 @@ esp32s3 = "run --release --features esp32s3 --target xtensa-esp32s3-none-elf"
 [target.'cfg(target_arch = "xtensa")']
 runner = "espflash flash --monitor"
 rustflags = [
+  # The folder of `rwtext_hook.x`, relative to the workspace. The linker needs it before `linkall.x`.
+  "-C", "link-arg=-Wl,-Lfirmware/ld",
   "-C", "link-arg=-Wl,-Tlinkall.x",
   "-C", "link-arg=-nostartfiles",
 ]
 
 [env]
 ESP_LOG = "info"
+ESP_HAL_CONFIG_USE_RWTEXT_LD_HOOK = "true"
 # The driver only keeps events that fit. A lost one makes a scan or a join time out.
 ESP_RADIO_CONFIG_EVENT_CHANNEL_CAPACITY = "8"
 # The host sends Ethernet frames of up to 1514 bytes. The radio retries only frames of this size.
